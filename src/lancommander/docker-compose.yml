@@ -1,0 +1,172 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # LANCommander Game Library,
+    # packaged unmodified from the
+    # upstream project's official
+    # Docker Hub image
+    # lancommander/lancommander,
+    # version-pinned to the v2.2.1
+    # tag for amd64 and arm64
+    # (verified from the Docker Hub
+    # API), not latest. Licence: MIT
+    # (upstream LICENSE bundled
+    # verbatim as
+    # upstream-LICENSE.txt);
+    # LANCommander is developed by
+    # the LANCommander project and
+    # its name is a trademark of its
+    # owner; source is at
+    # https://github.com/LANCommander/LANCommander
+    # One container, one published
+    # TCP port, no external database:
+    # users, the game library, saves
+    # and settings live in an
+    # embedded SQLite database and
+    # files under /app/Data. The
+    # image is large (about 600 MB
+    # to download) because it
+    # bundles the .NET SDK, ffmpeg
+    # and yt-dlp. Only distribute
+    # games you own and have the
+    # right to share on your LAN;
+    # no games are bundled.
+    image: lancommander/lancommander:v2.2.1
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # Everything LANCommander writes
+    # stays in this app's data folder
+    # on the NAS: Settings.yml (with
+    # a random token secret, mode
+    # 600), LANCommander.db (SQLite),
+    # uploaded game archives, media,
+    # user saves, logs and backups.
+    # Deleting the app and this data
+    # folder removes all of it.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/app/Data
+    # Web interface only (1337 inside
+    # the container) at
+    # http://<NAS>:18957/. First
+    # start: open it at once and
+    # complete the first-time setup
+    # to create the administrator
+    # account; there is no default
+    # account or password, and until
+    # then anyone who can reach the
+    # port could claim the
+    # administrator account. Public
+    # registration is seeded off, so
+    # further accounts are created by
+    # the administrator inside the
+    # app. The HTTP is unencrypted,
+    # so passwords and game downloads
+    # cross the LAN in plain text:
+    # trusted LAN only, never forward
+    # this port to the internet. The
+    # upstream UDP beacon discovery
+    # (35891) and IPX relay (213) are
+    # not published, so launcher
+    # clients connect by entering the
+    # NAS address manually. This is
+    # the only published port.
+    ports:
+      - "18957:1337"
+    # No credential is packaged. The
+    # timezone, a loopback proxy
+    # bypass for the healthcheck, the
+    # data directory and a home
+    # directory inside the data
+    # folder are set here.
+    # Third-party API disclosure: by
+    # default LANCommander sends no
+    # account or library data to any
+    # external service. Optional
+    # features an administrator
+    # enables can contact external
+    # services: connecting to
+    # LANCommander HQ
+    # (api.lancommander.app),
+    # metadata lookups on IGDB,
+    # SteamGridDB and PCGamingWiki,
+    # and media or trailer downloads
+    # with the bundled yt-dlp. The
+    # upstream entrypoint's optional
+    # SteamCMD and WINE installers
+    # are not run by this package, so
+    # nothing is downloaded at start
+    # and Steam import features are
+    # unavailable. This is disclosed
+    # in the .lang in all 26
+    # languages.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - no_proxy=127.0.0.1,localhost
+      - LANCOMMANDER_DATA_DIR=/app/Data
+      - HOME=/app/Data
+    # Explicit unprivileged user
+    # uid/gid 1000. The upstream
+    # entrypoint script refuses to
+    # run as non-root and only
+    # installs optional SteamCMD or
+    # WINE when asked, so this
+    # package bypasses it and starts
+    # the server directly (see
+    # entrypoint below); the app
+    # needs no root: the program
+    # files are world-readable, it
+    # binds the unprivileged port
+    # 1337, and it writes only under
+    # /app/Data, which is this app's
+    # data folder above. No
+    # privileged mode, host
+    # networking or device access is
+    # needed.
+    user: "1000:1000"
+    # First-start seeding only: if
+    # Settings.yml is missing, write
+    # a minimal one that preselects
+    # the embedded SQLite database,
+    # keeps public registration off
+    # and carries a freshly generated
+    # random token secret (mode 600),
+    # so no fixed secret is ever
+    # packaged and sign-in tokens
+    # stay valid across restarts. An
+    # existing Settings.yml is never
+    # overwritten. Then exec the
+    # server directly, skipping the
+    # upstream root-only entrypoint
+    # and its optional SteamCMD and
+    # WINE installers.
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        mkdir -p /app/Data
+        if [ ! -s /app/Data/Settings.yml ]; then
+          secret=$$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+          umask 077
+          printf '%s\n' 'Server:' '  Authentication:' '    AllowRegistration: false' "    TokenSecret: $$secret" '  Database:' '    Provider: SQLite' '    ConnectionString: Data Source=/app/Data/LANCommander.db;Cache=Shared' > /app/Data/Settings.yml
+          chmod 600 /app/Data/Settings.yml
+        fi
+        exec dotnet LANCommander.Server.dll --docker
+    # Healthcheck sends a real HTTP
+    # request with the image's curl
+    # to the server's /Health
+    # endpoint and fails unless it
+    # answers successfully. The long
+    # start period covers first-start
+    # database creation.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:1337/Health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18957
+    protocol: http
